@@ -132,6 +132,7 @@ bool Host::Attach(IDXGISwapChain* chain,ID3D11Device* newDevice,ID3D11DeviceCont
     if(initialized) {
         if(device==newDevice && window==desc.OutputWindow) return true;
         ResetInputState("图形设备或窗口重绑");
+        previewCache.ResetGpu();
         uiColorRenderer.Reset();
         lastUiColorDiagnostic.clear();
         ImGui_ImplDX11_Shutdown();
@@ -148,6 +149,7 @@ bool Host::Attach(IDXGISwapChain* chain,ID3D11Device* newDevice,ID3D11DeviceCont
     deviceContext=newContext;
     if(!ImGui_ImplWin32_Init(window)) return false;
     if(!ImGui_ImplDX11_Init(device,deviceContext)) { ImGui_ImplWin32_Shutdown(); return false; }
+    previewCache.Initialize(view.home,view.game,[this](const std::string& msg){ if(diagnostic) diagnostic(msg); });
     initialized=true;
     return true;
 }
@@ -200,6 +202,13 @@ LRESULT Host::HandleMessage(HWND hwnd,UINT message,WPARAM w,LPARAM l,bool& useDe
             releaseUntil=GetTickCount64()+120;
         }
         ImGui::GetIO().ClearInputKeys();
+        // 面板开闭瞬间同步当前真实鼠标位置，防止再次打开时残留旧坐标误触发槽位悬浮窗。
+        POINT pt{};
+        if(GetCursorPos(&pt) && ScreenToClient(hwnd,&pt)) {
+            ImGui::GetIO().AddMousePosEvent(static_cast<float>(pt.x),static_cast<float>(pt.y));
+        } else {
+            ImGui::GetIO().AddMousePosEvent(-FLT_MAX,-FLT_MAX);
+        }
         swallowed[w&255]=true;
         UpdateInputCapture(GetTickCount64());
         return 0;
@@ -340,6 +349,7 @@ void Host::Shutdown() {
     std::lock_guard lock(mutex);
     if(!context) return;
     ResetInputState("宿主关闭");
+    previewCache.Shutdown();
     uiColorRenderer.Reset();
     lastUiColorDiagnostic.clear();
     if(uiColorProfilePending.valid()) uiColorProfilePending.wait();

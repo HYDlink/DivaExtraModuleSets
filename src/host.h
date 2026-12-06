@@ -21,6 +21,7 @@ struct Host {
     WNDPROC previous=nullptr;
     ID3D11Device* device=nullptr;
     ID3D11DeviceContext* deviceContext=nullptr;
+    ModulePreviewCache previewCache;
 
     UiColorRenderer uiColorRenderer;
     std::string lastUiColorDiagnostic;

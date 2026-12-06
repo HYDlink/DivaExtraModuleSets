@@ -32,6 +32,21 @@ struct RuntimeSnapshot {
     std::string gameLanguage;
 };
 
+struct PerformerEquipView {
+    int32_t moduleId=-1;
+    std::string moduleName;
+    int32_t hairstyleId=-1;
+    std::string hairstyleName;
+    std::array<int32_t,4> accessoryIds{-1,-1,-1,-1}; // 0:头 1:脸 2:胸 3:背
+    std::array<std::string,4> accessoryNames;
+};
+
+struct SlotEquipPreview {
+    bool hasData=false;
+    int performerCount=1;
+    std::array<PerformerEquipView,CustomizeSet::kPerformerSlots> performers{};
+};
+
 class NativeBridge {
 public:
     std::atomic<bool> captures{false};
@@ -46,6 +61,7 @@ public:
     RuntimeSnapshot ReadSnapshot() const;
     bool HasStoredShared(uint32_t slotIndex) const;
     bool HasStoredSong(int32_t pvId,uint32_t slotIndex) const;
+    SlotEquipPreview ReadSlotEquipPreview(ActiveSlot slot,int32_t pvId) const;
 
     void RequestSelectSlot(ActiveSlot slot);
     bool TriggerManualSave();

@@ -73,9 +73,9 @@ void SetupStyle(float size) {
     ranges.clear();
     {
         ImFontGlyphRangesBuilder builder;
-        builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+        builder.AddRanges(io.Fonts->GetGlyphRangesChineseFull());
         builder.AddRanges(io.Fonts->GetGlyphRangesJapanese());
-        builder.AddText("★☆·—↑↓←→…–");
+        builder.AddText("★☆·—↑↓←→…–♪♫♡♥♦♣♠※◎○●△▲▽▼□■◇◆");
         for(int i=0;i<kTxCount;++i) {
             builder.AddText(Tr(static_cast<Tx>(i)));
         }
@@ -481,6 +481,10 @@ void View::DrawSlotsTab(const RuntimeSnapshot& snap) {
         if(ImGui::InvisibleButton(btnId.c_str(),{chipW,chipH})) {
             if(onSelectSlot) onSelectSlot(ActiveSlot{SlotKind::Shared,i});
         }
+        if(ImGui::IsItemHovered()) {
+            const std::string tipTitle=Trf(Tx::hud_shared_set,{{"letter",letter}});
+            DrawSlotTooltip(tipTitle,ActiveSlot{SlotKind::Shared,i},snap.currentPvId);
+        }
         rowX+=chipW+ImGui::GetStyle().ItemSpacing.x;
     }
 
@@ -503,8 +507,123 @@ void View::DrawSlotsTab(const RuntimeSnapshot& snap) {
         if(ImGui::InvisibleButton(btnId.c_str(),{songChipW,chipH})) {
             if(onSelectSlot) onSelectSlot(ActiveSlot{SlotKind::Song,i});
         }
+        if(ImGui::IsItemHovered()) {
+            const std::string tipTitle=Trf(Tx::hud_song_specific_n,{{"index",std::to_string(i+1)}});
+            DrawSlotTooltip(tipTitle,ActiveSlot{SlotKind::Song,i},snap.currentPvId);
+        }
         rowX+=songChipW+ImGui::GetStyle().ItemSpacing.x;
     }
+}
+
+void View::DrawSlotTooltip(const std::string& title,ActiveSlot slot,int32_t pvId) {
+    const SlotEquipPreview preview=readSlotPreview?readSlotPreview(slot,pvId):SlotEquipPreview{};
+    const SlotStagePreview stage=readSlotStage?readSlotStage(slot,pvId):SlotStagePreview{};
+    if(!preview.hasData && !stage.hasStage) return;
+
+    const auto& primary=preview.performers[0];
+    ModuleThumbnailView thumb{};
+    if(preview.hasData && peekModuleThumbnail && primary.moduleId>=0) {
+        thumb=peekModuleThumbnail(primary.moduleId);
+    }
+
+    const bool pearl=(CurrentUiTheme()==UiTheme::Pearl);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{12.0f,10.0f});
+    ImGui::BeginTooltip();
+
+    // 左侧：主唱服装预览图（固定 92x132，接近游戏右下角原生预览比例）。
+    const bool showPreviewBox=(thumb.srv!=nullptr || thumb.loading);
+    if(showPreviewBox) {
+        const float boxW=92.0f;
+        const float boxH=132.0f;
+        const ImVec2 p0=ImGui::GetCursorScreenPos();
+        const ImVec2 p1{p0.x+boxW,p0.y+boxH};
+        ImDrawList* dl=ImGui::GetWindowDrawList();
+        const ImU32 bg=pearl?IM_COL32(236,243,247,255):IM_COL32(26,33,39,255);
+        const ImU32 border=pearl?IM_COL32(180,202,214,255):IM_COL32(68,84,96,255);
+        dl->AddRectFilled(p0,p1,bg,pearl?0.0f:4.0f);
+        dl->AddRect(p0,p1,border,pearl?0.0f:4.0f,0,1.0f);
+
+        if(thumb.srv && thumb.width>0 && thumb.height>0) {
+            const int cw=thumb.contentW>0?thumb.contentW:thumb.width;
+            const int ch=thumb.contentH>0?thumb.contentH:thumb.height;
+            const float pad=4.0f;
+            const float availW=boxW-pad*2.0f;
+            const float availH=boxH-pad*2.0f;
+            const float scale=std::min(availW/static_cast<float>(cw),availH/static_cast<float>(ch));
+            const float drawW=static_cast<float>(cw)*scale;
+            const float drawH=static_cast<float>(ch)*scale;
+            const ImVec2 imgMin{p0.x+(boxW-drawW)*0.5f,p0.y+(boxH-drawH)*0.5f};
+            const ImVec2 imgMax{imgMin.x+drawW,imgMin.y+drawH};
+            const ImVec2 uv0{
+                static_cast<float>(thumb.contentX)/static_cast<float>(thumb.width),
+                static_cast<float>(thumb.contentY)/static_cast<float>(thumb.height)
+            };
+            const ImVec2 uv1{
+                static_cast<float>(thumb.contentX+cw)/static_cast<float>(thumb.width),
+                static_cast<float>(thumb.contentY+ch)/static_cast<float>(thumb.height)
+            };
+            dl->AddImage(reinterpret_cast<ImTextureID>(thumb.srv),imgMin,imgMax,uv0,uv1);
+        } else if(thumb.loading) {
+            const char* loadingTxt=Tr(Tx::tooltip_loading_preview);
+            const ImVec2 ts=ImGui::CalcTextSize(loadingTxt);
+            dl->AddText({p0.x+(boxW-ts.x)*0.5f,p0.y+(boxH-ts.y)*0.5f},
+                        pearl?IM_COL32(95,120,132,255):IM_COL32(150,170,180,255),loadingTxt);
+        }
+        ImGui::Dummy({boxW,boxH});
+        ImGui::SameLine(0.0f,12.0f);
+    }
+
+    // 右侧：服装、发型与饰品文字清单。
+    ImGui::BeginGroup();
+    const ImU32 titleCol=pearl?IM_COL32(18,120,136,255):IM_COL32(107,224,194,255);
+    ImGui::PushStyleColor(ImGuiCol_Text,titleCol);
+    ImGui::TextUnformatted(title.c_str());
+    ImGui::PopStyleColor();
+    ImGui::Separator();
+
+    if(preview.hasData) {
+        const Tx accKeys[4]{Tx::tooltip_head,Tx::tooltip_face,Tx::tooltip_chest,Tx::tooltip_back};
+        const int count=std::clamp(preview.performerCount,1,static_cast<int>(CustomizeSet::kPerformerSlots));
+        for(int p=0;p<count;++p) {
+            const auto& pf=preview.performers[static_cast<size_t>(p)];
+            if(pf.moduleId<0) continue;
+            if(count>1) {
+                if(p>0) ImGui::Spacing();
+                const std::string pLabel=Trf(Tx::tooltip_performer,{{"index",std::to_string(p+1)}});
+                ImGui::TextColored(SearchSecondaryTextColor(),"%s",pLabel.c_str());
+            }
+            const std::string modLine=Trf(Tx::tooltip_module,{{"name",pf.moduleName}});
+            ImGui::TextUnformatted(modLine.c_str());
+
+            if(pf.hairstyleId>=0 && !pf.hairstyleName.empty()) {
+                const std::string hairLine=Trf(Tx::tooltip_hairstyle,{{"name",pf.hairstyleName}});
+                ImGui::TextUnformatted(hairLine.c_str());
+            }
+            for(size_t a=0;a<4;++a) {
+                if(pf.accessoryIds[a]>=0 && !pf.accessoryNames[a].empty()) {
+                    const std::string accLine=Trf(accKeys[a],{{"name",pf.accessoryNames[a]}});
+                    ImGui::TextUnformatted(accLine.c_str());
+                }
+            }
+        }
+    }
+    if(stage.hasStage && !stage.stageName.empty()) {
+        if(preview.hasData) {
+            ImGui::Spacing();
+            ImGui::Separator();
+        }
+        const std::string stageLine=Trf(stage.slotSpecific?Tx::tooltip_stage_slot:Tx::tooltip_stage,{{"name",stage.stageName}});
+        const ImU32 stageCol=stage.slotSpecific
+            ?(pearl?IM_COL32(204,54,126,255):IM_COL32(107,224,194,255))
+            :(pearl?IM_COL32(36,68,84,255):IM_COL32(210,225,232,255));
+        ImGui::PushStyleColor(ImGuiCol_Text,stageCol);
+        ImGui::TextUnformatted(stageLine.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::EndGroup();
+
+    ImGui::EndTooltip();
+    ImGui::PopStyleVar();
 }
 
 void View::DrawDisplayTab(const RuntimeSnapshot& snap) {

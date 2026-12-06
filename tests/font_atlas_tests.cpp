@@ -100,6 +100,12 @@ int main() {
             hr=device->CreateShaderResourceView(tex.Get(),&srvDesc,&srv);
             CHECK(SUCCEEDED(hr) && srv!=nullptr);
 
+            ImFont* uiFont=io.Fonts->Fonts.front();
+            CHECK(uiFont!=nullptr);
+            for(uint32_t cp:DecodeUtf8Codepoints("应聘员工★☆")) {
+                CHECK(uiFont->FindGlyphNoFallback(static_cast<ImWchar>(cp))!=nullptr);
+            }
+
             ImFont* hudFont=io.Fonts->Fonts.back();
             CHECK(hudFont!=nullptr);
             for(const char* gameLang:{"cn","tw","jp","en","kr","fr","ge","it","sp"}) {

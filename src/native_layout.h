@@ -69,6 +69,7 @@ constexpr uintptr_t kSaveDirString=0xDA2000;         // [自拟] MSVC std::strin
 constexpr uintptr_t kSpecialDemoModeFlag=0xCC0FE3E;  // [自拟] 非零时使用临时试玩数组
 constexpr uintptr_t kGetDefaultModuleId=0x1D4F50;    // [自拟] int32_t(int32_t chara) 角色默认模型 ID
 constexpr uintptr_t kGetModuleTable=0x441B60;        // [自拟] uintptr_t() 模型表对象（+0 begin, +8 end, 步长 0xC0）
+constexpr uintptr_t kGetCustomizeItemTable=0x31A000; // [自拟] uintptr_t() 发型/饰品表对象（+0 begin, +8 end, 步长 0x68）
 constexpr uintptr_t kGetPvDb=0x4BBA20;               // [自拟] uintptr_t() PV 数据库指针
 constexpr uintptr_t kGetPvEntry=0x4BB800;            // [自拟] uintptr_t(pvDb, int32_t pvId)
 constexpr uintptr_t kGetPerformerCount=0x4BCC80;     // [自拟] uint64_t(pvEntry)

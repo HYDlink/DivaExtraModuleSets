@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(DivaExtraModuleSets VERSION 0.1.2 LANGUAGES CXX ASM_MASM)
+project(DivaExtraModuleSets VERSION 0.1.3 LANGUAGES CXX ASM_MASM)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -50,6 +50,7 @@ add_library(extra_slots_ui STATIC
   src/ui.cpp
   src/ui_theme.cpp
   src/host.cpp
+  src/module_preview.cpp
   src/ui_color_output.cpp
   src/ui_color_profile.cpp
   third_party/vendor/imgui/imgui.cpp
@@ -58,7 +59,7 @@ add_library(extra_slots_ui STATIC
   third_party/vendor/imgui/imgui_widgets.cpp
   third_party/vendor/imgui/backends/imgui_impl_win32.cpp
   third_party/vendor/imgui/backends/imgui_impl_dx11.cpp)
-target_include_directories(extra_slots_ui PUBLIC src third_party/vendor/imgui third_party/vendor/imgui/backends)
+target_include_directories(extra_slots_ui PUBLIC src third_party/vendor/imgui third_party/vendor/imgui/backends PRIVATE third_party/vendor/toml)
 target_link_libraries(extra_slots_ui PUBLIC extra_slots_core d3d11 dxgi d3dcompiler imm32 dwmapi)
 
 add_library(DivaExtraModuleSets SHARED src/mod.cpp)

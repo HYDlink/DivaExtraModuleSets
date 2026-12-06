@@ -1,4 +1,5 @@
 #pragma once
+#include "module_preview.h"
 #include "native_hooks.h"
 #include "settings.h"
 #include <imgui.h>
@@ -10,6 +11,12 @@ namespace diva {
 namespace fs=std::filesystem;
 
 void SetupStyle(float size);
+
+struct SlotStagePreview {
+    bool hasStage=false;
+    bool slotSpecific=false;
+    std::string stageName;
+};
 
 class View {
 public:
@@ -40,6 +47,9 @@ public:
     std::function<void(ActiveSlot)> onSelectSlot;
     std::function<bool(uint32_t)> hasStoredShared;
     std::function<bool(int32_t,uint32_t)> hasStoredSong;
+    std::function<SlotEquipPreview(ActiveSlot,int32_t)> readSlotPreview;
+    std::function<SlotStagePreview(ActiveSlot,int32_t)> readSlotStage;
+    std::function<ModuleThumbnailView(int32_t)> peekModuleThumbnail;
 
     void ReloadSettings();
     void ToggleTheme();
@@ -51,6 +61,7 @@ private:
     void DrawHudBadge(const RuntimeSnapshot& snap);
     void DrawSettingsWindow(const RuntimeSnapshot& snap);
     void DrawSlotsTab(const RuntimeSnapshot& snap);
+    void DrawSlotTooltip(const std::string& title,ActiveSlot slot,int32_t pvId);
     void DrawDisplayTab(const RuntimeSnapshot& snap);
 };
 }

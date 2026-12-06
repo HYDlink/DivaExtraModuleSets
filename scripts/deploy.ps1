@@ -38,7 +38,7 @@ New-Item -ItemType Directory -Force $backup | Out-Null
 Copy-Item -LiteralPath $configPath -Destination (Join-Path $backup 'config.toml.before')
 [IO.File]::WriteAllText((Join-Path $backup 'config.toml.after'),$updated,[Text.UTF8Encoding]::new($false))
 
-$files=@('DivaExtraModuleSets.dll','config.toml','settings.ini','README.zh-CN.txt','README.en.txt','LICENSE','THIRD_PARTY_NOTICES.md','licenses/ImGui.txt','licenses/Detours.md','licenses/DivaModLoader.md','licenses/toml++.txt','licenses/NewClassics.txt','licenses/ReDIVA.txt','licenses/QuantumSwitch.txt','licenses/MikuMikuSwitchPlugin.txt')
+$files=@('DivaExtraModuleSets.dll','MmlCpkBridge.dll','DivaTextureDecoder.dll','config.toml','settings.ini','README.zh-CN.txt','README.en.txt','LICENSE','THIRD_PARTY_NOTICES.md','licenses/ImGui.txt','licenses/Detours.md','licenses/DivaModLoader.md','licenses/toml++.txt','licenses/NewClassics.txt','licenses/ReDIVA.txt','licenses/QuantumSwitch.txt','licenses/MikuMikuSwitchPlugin.txt','licenses/MikuMikuLibrary.md','licenses/MikuMikuLibrary-Dependencies.md','licenses/bcdec.txt')
 $stage=Join-Path $modsRoot "DivaExtraModuleSets.deploy-$timestamp"
 New-Item -ItemType Directory -Path $stage | Out-Null
 try{

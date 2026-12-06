@@ -74,6 +74,25 @@ __declspec(dllexport) void Init() {
     host.view.hasStoredSong=[](int32_t pvId,uint32_t idx) {
         return diva::Bridge().HasStoredSong(pvId,idx);
     };
+    host.view.readSlotPreview=[](diva::ActiveSlot slot,int32_t pvId) {
+        return diva::Bridge().ReadSlotEquipPreview(slot,pvId);
+    };
+    host.view.readSlotStage=[](diva::ActiveSlot slot,int32_t pvId) -> diva::SlotStagePreview {
+        using QueryFn=int(__cdecl*)(int,int,int,char*,int,int*);
+        HMODULE mod=GetModuleHandleW(L"DivaStageSwap.dll");
+        if(!mod) return {};
+        auto fn=reinterpret_cast<QueryFn>(GetProcAddress(mod,"StageSwapQuerySlotStage"));
+        if(!fn) return {};
+        char buf[256]{};
+        int isSlotSpecific=0;
+        const int ok=fn(pvId,slot.kind==diva::SlotKind::Song?1:0,slot.index,buf,static_cast<int>(sizeof(buf)),&isSlotSpecific);
+        if(!ok || buf[0]=='\0') return {};
+        return diva::SlotStagePreview{true,isSlotSpecific!=0,std::string(buf)};
+    };
+    host.view.peekModuleThumbnail=[](int32_t moduleId) {
+        auto& h=diva::App();
+        return h.previewCache.Peek(h.device,moduleId);
+    };
     host.view.onFirstOpen=[] {
         SyncGameLanguageOnce();
     };
@@ -106,5 +125,17 @@ __declspec(dllexport) void OnFrame(IDXGISwapChain* chain) {
 
 __declspec(dllexport) void OnResize(IDXGISwapChain* chain) {
     (void)chain;
+}
+
+// 供同进程 Mod（如 DivaStageSwap）弱耦合查询当前活跃服装槽位。
+// outKind: 0=全曲设定(A-Z), 1=曲目单独设定(1-10)；outIndex: 0-based。
+__declspec(dllexport) int DemsGetActiveSlot(int* outKind,int* outIndex,int* outPvId,int* outEnabled) {
+    const auto snap=diva::Bridge().ReadSnapshot();
+    if(!snap.isGameHost || !snap.supported) return 0;
+    if(outKind) *outKind=(snap.activeSlot.kind==diva::SlotKind::Song)?1:0;
+    if(outIndex) *outIndex=snap.activeSlot.index;
+    if(outPvId) *outPvId=snap.currentPvId;
+    if(outEnabled) *outEnabled=snap.enabled?1:0;
+    return 1;
 }
 }

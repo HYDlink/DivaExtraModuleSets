@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <unordered_map>
 
 namespace diva {
 using namespace native;
@@ -35,6 +36,7 @@ using IsPlaylistModeFn=uint8_t(__fastcall*)();
 using GetLanguageDirFn=const char*(__fastcall*)();
 using GetDefaultModuleIdFn=int32_t(__fastcall*)(int32_t);
 using GetModuleTableFn=uintptr_t(__fastcall*)();
+using GetCustomizeItemTableFn=uintptr_t(__fastcall*)();
 using GetPvDbFn=uintptr_t(__fastcall*)();
 using GetPvEntryFn=uintptr_t(__fastcall*)(uintptr_t,int32_t);
 using GetPerformerCountFn=uint64_t(__fastcall*)(uintptr_t);
@@ -106,6 +108,10 @@ struct BridgeState {
     std::map<int32_t,SlotStore::DefaultModules> songDefaultsCache;
     bool needSongDefaultsWarmup=false;
     std::array<uint8_t,CustomizeSet::kSoundBytes> fallbackSound{};
+
+    std::mutex nameCacheMutex;
+    std::unordered_map<int32_t,std::string> moduleNameCache;
+    std::unordered_map<int32_t,std::string> itemNameCache;
 };
 
 BridgeState& State() {
@@ -900,6 +906,137 @@ bool ReadLanguageDirectory(uintptr_t image,char* output) {
     } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
     return false;
 }
+
+std::string ReadMsvcStringSafe(uintptr_t strAddr) {
+    if(!strAddr) return {};
+    uint64_t len=0,cap=0;
+    if(!ReadAt(strAddr+16,len) || !ReadAt(strAddr+24,cap) || len==0 || len>512 || cap<len) return {};
+    uintptr_t bufAddr=strAddr;
+    if(cap>=16) {
+        if(!ReadAt(strAddr,bufAddr) || !bufAddr) return {};
+    }
+    std::string out(static_cast<size_t>(len),'\0');
+    SIZE_T got=0;
+    if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(bufAddr),out.data(),static_cast<SIZE_T>(len),&got) || got!=len) {
+        return {};
+    }
+    while(!out.empty() && out.back()=='\0') out.pop_back();
+    return out;
+}
+
+bool CallGetTableRange(uintptr_t fnAddr,uintptr_t& outBegin,uintptr_t& outEnd) {
+    outBegin=outEnd=0;
+    if(!IsExecutable(fnAddr)) return false;
+    __try {
+        const uintptr_t tbl=reinterpret_cast<uintptr_t(__fastcall*)()>(fnAddr)();
+        if(!tbl) return false;
+        outBegin=*reinterpret_cast<const uintptr_t*>(tbl);
+        outEnd=*reinterpret_cast<const uintptr_t*>(tbl+8);
+        return outBegin!=0 && outEnd>outBegin;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        outBegin=outEnd=0;
+        return false;
+    }
+}
+
+int CallGetSongPerformerCount(uintptr_t base,int32_t pvId) {
+    if(!base || pvId<=0) return 1;
+    if(!IsExecutable(base+rva::kGetPvDb) || !IsExecutable(base+rva::kGetPvEntry) || !IsExecutable(base+rva::kGetPerformerCount)) {
+        return 1;
+    }
+    __try {
+        const uintptr_t pvDb=reinterpret_cast<GetPvDbFn>(base+rva::kGetPvDb)();
+        if(!pvDb) return 1;
+        const uintptr_t entry=reinterpret_cast<GetPvEntryFn>(base+rva::kGetPvEntry)(pvDb,pvId);
+        if(!entry) return 1;
+        const uint64_t count=reinterpret_cast<GetPerformerCountFn>(base+rva::kGetPerformerCount)(entry);
+        if(count<1) return 1;
+        if(count>CustomizeSet::kPerformerSlots) return static_cast<int>(CustomizeSet::kPerformerSlots);
+        return static_cast<int>(count);
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return 1;
+    }
+}
+
+bool ReadNativeSlotEquipSafe(uintptr_t save,int32_t pvId,int32_t performer,ModuleEquip& out) {
+    if(!save || !originalGetSlotConfigConst) return false;
+    __try {
+        const void* ptr=originalGetSlotConfigConst(save,pvId,performer);
+        if(!ptr) return false;
+        std::memcpy(&out,ptr,sizeof(ModuleEquip));
+        return true;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void EnsureNameCachesLoaded() {
+    auto& st=State();
+    if(!st.supported || !st.base) return;
+    bool needModules=false,needItems=false;
+    {
+        std::lock_guard lock(st.nameCacheMutex);
+        needModules=st.moduleNameCache.empty();
+        needItems=st.itemNameCache.empty();
+    }
+    if(!needModules && !needItems) return;
+
+    if(needModules) {
+        uintptr_t begin=0,end=0;
+        if(CallGetTableRange(st.base+rva::kGetModuleTable,begin,end)
+            && (end-begin)%0xC0u==0 && (end-begin)/0xC0u<=65536u) {
+            std::unordered_map<int32_t,std::string> map;
+            map.reserve(static_cast<size_t>((end-begin)/0xC0u));
+            for(uintptr_t cur=begin;cur<end;cur+=0xC0u) {
+                int32_t id=-1;
+                if(!ReadAt(cur,id) || id<0) continue;
+                std::string name=ReadMsvcStringSafe(cur+0x80);
+                if(!name.empty()) map.emplace(id,std::move(name));
+            }
+            if(!map.empty()) {
+                std::lock_guard lock(st.nameCacheMutex);
+                if(st.moduleNameCache.empty()) st.moduleNameCache=std::move(map);
+            }
+        }
+    }
+
+    if(needItems) {
+        uintptr_t begin=0,end=0;
+        if(CallGetTableRange(st.base+rva::kGetCustomizeItemTable,begin,end)
+            && (end-begin)%0x68u==0 && (end-begin)/0x68u<=65536u) {
+            std::unordered_map<int32_t,std::string> map;
+            map.reserve(static_cast<size_t>((end-begin)/0x68u));
+            for(uintptr_t cur=begin;cur<end;cur+=0x68u) {
+                int32_t id=-1;
+                if(!ReadAt(cur,id) || id<0) continue;
+                std::string name=ReadMsvcStringSafe(cur+0x10);
+                if(!name.empty()) map.emplace(id,std::move(name));
+            }
+            if(!map.empty()) {
+                std::lock_guard lock(st.nameCacheMutex);
+                if(st.itemNameCache.empty()) st.itemNameCache=std::move(map);
+            }
+        }
+    }
+}
+
+std::string LookupModuleName(int32_t id) {
+    if(id<0) return {};
+    auto& st=State();
+    std::lock_guard lock(st.nameCacheMutex);
+    const auto it=st.moduleNameCache.find(id);
+    if(it!=st.moduleNameCache.end()) return it->second;
+    return "#"+std::to_string(id);
+}
+
+std::string LookupItemName(int32_t id) {
+    if(id<0) return {};
+    auto& st=State();
+    std::lock_guard lock(st.nameCacheMutex);
+    const auto it=st.itemNameCache.find(id);
+    if(it!=st.itemNameCache.end()) return it->second;
+    return "#"+std::to_string(id);
+}
 }
 
 NativeBridge& Bridge() {
@@ -1226,6 +1363,76 @@ bool NativeBridge::HasStoredShared(uint32_t slotIndex) const {
 
 bool NativeBridge::HasStoredSong(int32_t pvId,uint32_t slotIndex) const {
     return State().store.HasStoredSongData(pvId,slotIndex);
+}
+
+SlotEquipPreview NativeBridge::ReadSlotEquipPreview(ActiveSlot slot,int32_t pvId) const {
+    SlotEquipPreview out{};
+    auto& st=State();
+    if(!st.supported || !st.base) return out;
+    EnsureNameCachesLoaded();
+
+    auto fillPerformer=[&](int idx,const ModuleEquip& eq) {
+        auto& view=out.performers[static_cast<size_t>(idx)];
+        view.moduleId=eq.moduleId>=0?eq.moduleId:0;
+        view.moduleName=LookupModuleName(view.moduleId);
+        // items[0..3]: 头/脸/胸/背；items[4]: 发型。
+        for(size_t p=0;p<4;++p) {
+            if(eq.items[p]>=0) {
+                view.accessoryIds[p]=eq.items[p];
+                view.accessoryNames[p]=LookupItemName(eq.items[p]);
+            }
+        }
+        if(eq.items[4]>=0) {
+            view.hairstyleId=eq.items[4];
+            view.hairstyleName=LookupItemName(eq.items[4]);
+        }
+    };
+
+    if(slot.kind==SlotKind::Shared) {
+        out.performerCount=1;
+        if(slot.index>=0 && slot.index<3) {
+            const uintptr_t save=CallGetSaveData();
+            if(!save) return out;
+            ModuleEquip eq{};
+            const uintptr_t addr=save+save_offsets::kCommonSets+static_cast<uintptr_t>(slot.index)*save_offsets::kCustomizeSetSize;
+            if(ReadAt(addr,eq) && eq.moduleId>=0) {
+                fillPerformer(0,eq);
+                out.hasData=true;
+            }
+        } else if(slot.index>=3) {
+            const uint32_t idx=static_cast<uint32_t>(slot.index);
+            if(!st.store.HasStoredSharedData(idx)) return out;
+            if(const ModuleEquip* eq=st.store.FindSharedModule(idx,0)) {
+                fillPerformer(0,*eq);
+                out.hasData=true;
+            }
+        }
+    } else {
+        if(pvId<=0) return out;
+        out.performerCount=CallGetSongPerformerCount(st.base,pvId);
+        if(slot.index==0) {
+            const uintptr_t save=CallGetSaveData();
+            int32_t scope=0;
+            if(!save || !ReadAt(save+save_offsets::kScope,scope) || scope!=3) return out;
+            for(int p=0;p<out.performerCount;++p) {
+                ModuleEquip eq{};
+                if(ReadNativeSlotEquipSafe(save,pvId,p,eq)) {
+                    fillPerformer(p,eq);
+                    out.hasData=true;
+                }
+            }
+        } else if(slot.index>=1) {
+            const uint32_t idx=static_cast<uint32_t>(slot.index);
+            if(!st.store.HasStoredSongData(pvId,idx)) return out;
+            for(int p=0;p<out.performerCount;++p) {
+                if(const ModuleEquip* eq=st.store.FindSongModule(pvId,idx,static_cast<uint32_t>(p))) {
+                    fillPerformer(p,*eq);
+                    out.hasData=true;
+                }
+            }
+        }
+    }
+    return out;
 }
 
 void NativeBridge::RequestSelectSlot(ActiveSlot slot) {
