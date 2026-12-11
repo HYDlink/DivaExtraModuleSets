@@ -12,9 +12,11 @@ struct RuntimeSnapshot {
     bool supported=false;
     bool inputReady=false;
     bool enabled=true;
+    bool futureToneUi=false;
     bool inCustomization=false;
     bool inSongSelect=false;
     bool isPlaylist=false;
+    bool helpScreenActive=false;
     int32_t currentPvId=0;
     int32_t nativeScope=0;
     ActiveSlot activeSlot{};

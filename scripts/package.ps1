@@ -45,7 +45,7 @@ if(@(Compare-Object $allowed $actual).Count){ throw '安装包文件与允许清
 
 $cfgText=[IO.File]::ReadAllText((Join-Path $projectRoot 'config/config.toml'))
 $verMatch=[regex]::Match($cfgText,'(?m)^\s*version\s*=\s*"([^"]+)"')
-$pkgVer=if($verMatch.Success){ $verMatch.Groups[1].Value } else { '0.1.3' }
+$pkgVer=if($verMatch.Success){ $verMatch.Groups[1].Value } else { '0.1.4' }
 $zip=Join-Path $releaseRoot "DivaExtraModuleSets-$pkgVer-win64.zip"
 Compress-Archive -LiteralPath $modRoot -DestinationPath $zip -Force
 $utf8=[Text.UTF8Encoding]::new($false)

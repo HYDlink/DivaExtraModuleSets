@@ -49,6 +49,7 @@ public:
     std::function<bool(int32_t,uint32_t)> hasStoredSong;
     std::function<SlotEquipPreview(ActiveSlot,int32_t)> readSlotPreview;
     std::function<SlotStagePreview(ActiveSlot,int32_t)> readSlotStage;
+    std::function<bool()> isExternalOverlayOpen;
     std::function<ModuleThumbnailView(int32_t)> peekModuleThumbnail;
 
     void ReloadSettings();

@@ -89,6 +89,22 @@ __declspec(dllexport) void Init() {
         if(!ok || buf[0]=='\0') return {};
         return diva::SlotStagePreview{true,isSlotSpecific!=0,std::string(buf)};
     };
+    host.view.isExternalOverlayOpen=[] {
+        using QueryFn=int(__cdecl*)();
+        // 惰性解析且不缓存 nullptr，避免加载顺序先于目标 Mod 时失效；同时避让舞台切换与搜索面板。
+        static QueryFn stageSwapOpen=nullptr;
+        if(!stageSwapOpen) {
+            if(HMODULE mod=GetModuleHandleW(L"DivaStageSwap.dll"))
+                stageSwapOpen=reinterpret_cast<QueryFn>(GetProcAddress(mod,"StageSwapIsPanelOpen"));
+        }
+        if(stageSwapOpen && stageSwapOpen()!=0) return true;
+        static QueryFn searchOpen=nullptr;
+        if(!searchOpen) {
+            if(HMODULE mod=GetModuleHandleW(L"DivaInGameSearch.dll"))
+                searchOpen=reinterpret_cast<QueryFn>(GetProcAddress(mod,"SearchIsPanelOpen"));
+        }
+        return searchOpen && searchOpen()!=0;
+    };
     host.view.peekModuleThumbnail=[](int32_t moduleId) {
         auto& h=diva::App();
         return h.previewCache.Peek(h.device,moduleId);

@@ -39,8 +39,17 @@ enum Value : int32_t {
 namespace rva {
 // ---- 外层模式与界面 ----
 constexpr uintptr_t kModeInfo=0xCC61078;             // [ReDIVA] ModeInfo 实例
-constexpr uintptr_t kPvSelectorSwitch=0xCC5EF18;     // [QS] 指向 PVSelectorSwitch 的指针
+constexpr uintptr_t kPvSelectorSwitch=0xCC5EF18;     // [QS] 指向 PVSelectorSwitch 的指针（FT UI 下 ps4.dll 会覆写为假缓冲区，严禁读取）
 constexpr uintptr_t kPvSelectorSwitchCtrl=0x6EDC40;  // [NC] 选曲控制帧
+// ---- PS4 Future Tone UI（ps4.dll / PVselPS4，详见 shared/docs/FT_UI_COMPATIBILITY_REFERENCE.md）----
+constexpr uintptr_t kFutureToneMode=0x14AB9E3;       // [NC][ps4.dll] bool，ps4.dll 在 init() 中置 1；须 PostInit/运行期动态读取
+constexpr uintptr_t kPvSelPs4Ctrl=0x2033C0;          // [NC][PE核对] bool __fastcall PVselPS4Ctrl(void* sel)
+constexpr uintptr_t kPvSelPs4Dest=0x204DA0;          // [NC][PE核对] bool __fastcall PVselPS4Dest(void* sel)
+constexpr uintptr_t kPvSelPs4IsPlaylist=0x22A7F0;    // [NC][PE核对] bool __fastcall IsPlaylistMode()
+constexpr uintptr_t kPvSelPs4IsSurvival=0x23B6A0;    // [NC][PE核对] bool __fastcall IsSurvivalMode()
+constexpr uintptr_t kOutfitWork=0x1750890;           // [dumpbin 0x140204BF3] 服装工作区静态实例
+constexpr uintptr_t kPvSelPs4GetPerformerCount=0x4BCCC0; // [dumpbin 0x140204C30] uint64_t(pvEntry) 非客串人数
+constexpr uintptr_t kPvSelPs4RefreshScopeUi=0x20FBE0;    // [dumpbin 0x140204C3C] void(cmnMenu,count,scopeUiData,force)
 constexpr uintptr_t kVisiblePvidMember=0x6EFE8C;     // [QS] 选曲可见 PVID 成员偏移立即数地址
 constexpr uintptr_t kPvSelApplyOutfit=0x6F4360;      // [自拟] void(pvSelector, int pvId)，选曲切换槽位后刷新预览服装
 constexpr uintptr_t kPvSelSetScopeUi=0x6DF6D0;       // [自拟] void(panel, int scope)，Switch 选曲右上角套装图标与文字刷新
@@ -56,6 +65,8 @@ constexpr uintptr_t kSceneSoundChangeScope=0x697420;     // [自拟] void(scene)
 constexpr uintptr_t kSceneManagerVtable=0xCC4E38;    // [RTTI] CustomizeSelectorSceneManager 虚表
 constexpr uintptr_t kTaskWaitScreen=0xCC0B530;       // [RTTI] TaskWaitScreen（NOW LOADING 幕布）静态实例
 constexpr uintptr_t kTaskWaitScreenVtable=0xCC2268;  // [RTTI] TaskWaitScreen 虚表
+constexpr uintptr_t kHelpTaskPtr=0xCC103A0;          // [自拟] 帮助/说明弹窗（F2，0x1DEAA0 / 0x1B0400）当前任务指针，非空代表已打开
+constexpr uintptr_t kHelpTaskActive=0xCC10398;       // [自拟] int32_t，帮助/说明弹窗激活标志，非零代表已打开
 
 // ---- 存档与套装读写 ----
 constexpr uintptr_t kGetSaveData=0x1D6510;           // [NC] uintptr_t()
@@ -98,11 +109,29 @@ constexpr size_t kSlotRecordSize=0x1C;
 namespace pv_selector {
 constexpr uintptr_t kState=0x6C;
 constexpr int32_t kStateIdle=6;
+constexpr int32_t kStateConfirmSetup=7;
+constexpr int32_t kStateConfirmWindow=8;
 constexpr uintptr_t kPanelWrapper=0x1A50;
 constexpr uintptr_t kPvId=0x262A4;
 constexpr uintptr_t kPanelLastScope=0xA8C;
 constexpr int32_t kVisiblePvidBias=0x9C8;
 constexpr int32_t kVisiblePvidMemberMax=0x100000;
+}
+
+// PS4 Future Tone UI 选曲任务 PVselPS4 实例内偏移（相对 PVselPS4* this）。
+// 来源：[NC] NewClassics pv_sel_ps4.cpp、[ps4.dll] 反汇编。
+namespace pv_sel_ps4 {
+constexpr uintptr_t kConfirmState=0x68;     // [ps4.dll][实机已核对] int32_t，6->7->8
+constexpr int32_t kConfirmSetup=7;
+constexpr int32_t kConfirmWindow=8;
+constexpr uintptr_t kState=0x6C;            // [NC][实机已核对] int32_t，== 6 为稳定浏览态
+constexpr int32_t kStateIdle=6;
+constexpr uintptr_t kCommonMenu=0x55E8;     // [NC][dumpbin 0x140204C40] CommonMenu 子对象
+constexpr uintptr_t kAltPvId=0x36A30;       // [ps4.dll][实机已核对] int32_t，辅助可见 PV ID
+constexpr uintptr_t kScopeUiData=0x36A68;   // [dumpbin 0x140204C3C] FT 范围/预览 UI 状态区
+constexpr uintptr_t kRandomPv=0x37328;      // [NC] PvDataPS4（0x50），随机曲时经 data2->pv_db_entry 解出 PV ID
+constexpr uintptr_t kPvId=0x373DC;          // [NC] int32_t，-2 表示随机曲
+constexpr int32_t kRandomPvId=-2;
 }
 
 namespace mode_info {

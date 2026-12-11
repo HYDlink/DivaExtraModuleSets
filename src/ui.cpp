@@ -180,6 +180,8 @@ RuntimeSnapshot View::CurrentSnapshot() const {
 
 bool View::ShouldDrawHud(const RuntimeSnapshot& snap) const {
     if(!snap.enabled || settings.hudMode==HudMode::Off) return false;
+    if(snap.helpScreenActive) return false;
+    if(isExternalOverlayOpen && isExternalOverlayOpen()) return false;
     if(!snap.inCustomization && !snap.inSongSelect) return false;
     if(snap.isPlaylist) return false;
     if(settings.hudMode==HudMode::ExtendedOnly) {
@@ -251,6 +253,58 @@ void View::DrawHudBadge(const RuntimeSnapshot& snap) {
     if(ImGui::Begin("##DemsHudOverlay",nullptr,flags)) {
         ImDrawList* dl=ImGui::GetWindowDrawList();
         ImFont* font=nativeHudFont?nativeHudFont:ImGui::GetFont();
+
+        if(snap.futureToneUi) {
+            // 依据 FT UI 实机 1080p 截图与 aet_ps4_menu.bin (p_mdl_setting_c: 1422,828) /
+            // aet_nswgam_custom.bin (p_info_set_c: 1679,189) 原地遮盖并按 FT 青白切角胶囊风格重绘。
+            const float ftCx=customize?1679.0f:1422.0f;
+            const float ftCy=customize?189.0f:826.0f;
+            auto mapFtPt=[&](float px,float py) -> ImVec2 {
+                const float sx=ftCx+(px-ftCx)*userScale;
+                const float sy=ftCy+(py-ftCy)*userScale;
+                return {uiX+sx*s+settings.hudOffsetX,uiY+sy*s+settings.hudOffsetY};
+            };
+            // 自定义页原生按钮为均质品红 RGB(233,56,209)（x=1500..1840, y=168..210，右侧 1845 起为 [F4] 键帽），
+            // 无缝平铺内侧品红六边形遮盖原生文字，保留原生外白框、顶边高光与 [F4] 键帽；选曲页保持白底青字。
+            const float halfTopW=customize?130.0f:81.0f;
+            const float halfMidW=customize?142.0f:88.5f;
+            const float halfH=customize?20.0f:14.5f;
+            const ImVec2 poly[6]={
+                mapFtPt(ftCx-halfTopW,ftCy-halfH),
+                mapFtPt(ftCx+halfTopW,ftCy-halfH),
+                mapFtPt(ftCx+halfMidW,ftCy),
+                mapFtPt(ftCx+halfTopW,ftCy+halfH),
+                mapFtPt(ftCx-halfTopW,ftCy+halfH),
+                mapFtPt(ftCx-halfMidW,ftCy),
+            };
+            const ImU32 ftFill=customize?IM_COL32(233,56,209,255):IM_COL32(251,255,253,255);
+            dl->AddConvexPolyFilled(poly,6,ftFill);
+            const float ftUsableW=(customize?250.0f:156.0f)*s*userScale;
+            float drawFontSize=std::max(12.0f,(customize?27.5f:22.5f)*s*userScale);
+            ImVec2 textSz=font->CalcTextSizeA(drawFontSize,FLT_MAX,0.0f,label.c_str());
+            if(textSz.x>ftUsableW && textSz.x>0.0f) {
+                drawFontSize=std::max(11.0f*s*userScale,drawFontSize*(ftUsableW/textSz.x));
+                textSz=font->CalcTextSizeA(drawFontSize,FLT_MAX,0.0f,label.c_str());
+            }
+            const ImVec2 centerPx=mapFtPt(ftCx,ftCy);
+            const ImVec2 textPos{std::round(centerPx.x-textSz.x*0.5f),std::round(centerPx.y-textSz.y*0.5f)};
+            dl->PushClipRect(mapFtPt(ftCx-halfMidW+2.0f,ftCy-halfH+1.0f),mapFtPt(ftCx+halfMidW-2.0f,ftCy+halfH-1.0f),true);
+            if(customize) {
+                const ImU32 ftShadow=IM_COL32(125,16,110,120);
+                dl->AddText(font,drawFontSize,{textPos.x+1.0f*s*userScale,textPos.y+1.2f*s*userScale},ftShadow,label.c_str());
+                const ImU32 ftWhite=IM_COL32(255,255,255,255);
+                dl->AddText(font,drawFontSize,textPos,ftWhite,label.c_str());
+                dl->AddText(font,drawFontSize,{textPos.x+0.55f*s*userScale,textPos.y},ftWhite,label.c_str());
+            } else {
+                const ImU32 ftTeal=IM_COL32(34,166,158,255);
+                dl->AddText(font,drawFontSize,textPos,ftTeal,label.c_str());
+                dl->AddText(font,drawFontSize,{textPos.x+0.55f*s*userScale,textPos.y},ftTeal,label.c_str());
+            }
+            dl->PopClipRect();
+            ImGui::End();
+            ImGui::PopStyleVar(2);
+            return;
+        }
 
         const ImVec2 p0=mapPt(tlX,yTop);
         const ImVec2 p1=mapPt(trX,yTop);

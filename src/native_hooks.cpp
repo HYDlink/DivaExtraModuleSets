@@ -28,6 +28,10 @@ using ApplySongOutfitFn=void(__fastcall*)(uintptr_t,int32_t,uintptr_t);
 using CustomizeCtrlFn=uint8_t(__fastcall*)(uintptr_t);
 using SceneChangeScopeFn=void(__fastcall*)(uintptr_t);
 using PvSelSwitchCtrlFn=uint8_t(__fastcall*)(uintptr_t);
+using PvSelPs4CtrlFn=uint8_t(__fastcall*)(uintptr_t);
+using PvSelPs4DestFn=uint8_t(__fastcall*)(uintptr_t);
+using IsPs4BoolFn=uint8_t(__fastcall*)();
+using PvSelPs4RefreshScopeUiFn=void(__fastcall*)(uintptr_t,uint64_t,uintptr_t,uint8_t);
 using PvSelSetScopeUiFn=void(__fastcall*)(uintptr_t,int32_t);
 using PvSelApplyOutfitFn=void(__fastcall*)(uintptr_t,int32_t);
 using PvSelGetPanelFn=uintptr_t(__fastcall*)(uintptr_t);
@@ -69,6 +73,8 @@ CycleCustomizeScopeFn originalCycleScope=nullptr;
 ApplySongOutfitFn originalApplySongOutfit=nullptr;
 CustomizeCtrlFn originalCustomizeCtrl=nullptr;
 PvSelSwitchCtrlFn originalPvSelCtrl=nullptr;
+PvSelPs4CtrlFn originalPvSelPs4Ctrl=nullptr;
+PvSelPs4DestFn originalPvSelPs4Dest=nullptr;
 PvSelSetScopeUiFn originalPvSelSetScopeUi=nullptr;
 
 struct BridgeState {
@@ -109,6 +115,13 @@ struct BridgeState {
     bool needSongDefaultsWarmup=false;
     std::array<uint8_t,CustomizeSet::kSoundBytes> fallbackSound{};
 
+    std::atomic<uintptr_t> activePvSelPs4{0};
+    std::atomic<uint64_t> activePvSelPs4Tick{0};
+    bool ps4HooksAttached=false;
+    std::mutex ftDiagMutex;
+    std::string lastFtSongDiag;
+    std::string lastFtCustDiag;
+
     std::mutex nameCacheMutex;
     std::unordered_map<int32_t,std::string> moduleNameCache;
     std::unordered_map<int32_t,std::string> itemNameCache;
@@ -128,6 +141,11 @@ bool IsDemoModeActive() {
     return State().base && ReadAt(State().base+rva::kSpecialDemoModeFlag,flag) && flag!=0;
 }
 
+bool IsFutureToneMode() {
+    uint8_t flag=0;
+    return State().base && ReadAt(State().base+rva::kFutureToneMode,flag) && flag!=0;
+}
+
 bool CallIsPlaylistMode() {
     const auto base=State().base;
     if(!base || !IsExecutable(base+rva::kIsPlaylistMode)) return false;
@@ -136,6 +154,61 @@ bool CallIsPlaylistMode() {
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+bool CallIsPs4PlaylistMode() {
+    const auto base=State().base;
+    if(!base || !IsExecutable(base+rva::kPvSelPs4IsPlaylist)) return false;
+    __try {
+        return reinterpret_cast<IsPs4BoolFn>(base+rva::kPvSelPs4IsPlaylist)()!=0;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallIsPs4SurvivalMode() {
+    const auto base=State().base;
+    if(!base || !IsExecutable(base+rva::kPvSelPs4IsSurvival)) return false;
+    __try {
+        return reinterpret_cast<IsPs4BoolFn>(base+rva::kPvSelPs4IsSurvival)()!=0;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallIsAnyPlaylistMode() {
+    return CallIsPlaylistMode() || (IsFutureToneMode() && CallIsPs4PlaylistMode());
+}
+
+uintptr_t ActivePvSelPs4() {
+    auto& st=State();
+    const uintptr_t ptr=st.activePvSelPs4.load(std::memory_order_acquire);
+    if(!ptr) return 0;
+    const uint64_t tick=st.activePvSelPs4Tick.load(std::memory_order_acquire);
+    const uint64_t now=GetTickCount64();
+    if(now<tick || (now-tick)>250u) return 0;
+    return ptr;
+}
+
+int32_t ResolvePvSelPs4PvId(uintptr_t ps4Sel,int32_t* outRawPv=nullptr,int32_t* outAltPv=nullptr) {
+    if(!ps4Sel) return 0;
+    int32_t rawPv=0,altPv=0;
+    ReadAt(ps4Sel+pv_sel_ps4::kPvId,rawPv);
+    ReadAt(ps4Sel+pv_sel_ps4::kAltPvId,altPv);
+    if(outRawPv) *outRawPv=rawPv;
+    if(outAltPv) *outAltPv=altPv;
+    int32_t pv=rawPv;
+    if(pv==pv_sel_ps4::kRandomPvId) {
+        uintptr_t data2=0,entry=0;
+        int32_t randId=0;
+        if(ReadAt(ps4Sel+pv_sel_ps4::kRandomPv,data2) && data2
+            && ReadAt(data2,entry) && entry && ReadAt(entry,randId) && randId>0 && randId<10000000) {
+            pv=randId;
+        } else if(altPv>0 && altPv<10000000) {
+            pv=altPv;
+        }
+    }
+    return (pv>0 && pv<10000000)?pv:0;
 }
 
 uintptr_t CallGetSaveData() {
@@ -599,7 +672,7 @@ extern "C" uint8_t __fastcall HookCycleCustomizeScopeImpl() {
         std::lock_guard lock(State().configMutex);
         isExecJump=State().executingCustomizeJump && State().pendingCustomizeJump.has_value();
     }
-    if(!isExecJump && CallIsPlaylistMode()) return 0;
+    if(!isExecJump && CallIsAnyPlaylistMode()) return 0;
     const uintptr_t save=CallGetSaveData();
     bool delegateVanilla=false;
     bool needWarmup=false;
@@ -712,6 +785,25 @@ void SafeRefreshPvSelector(uintptr_t base,uintptr_t selector,int32_t pvId,int32_
     } __except(EXCEPTION_EXECUTE_HANDLER) {}
 }
 
+// 在 FT UI 选曲控制帧安全复用原生 F4 切槽后的服装应用与 UI 刷新链（0x140204BF3..0x140204C52），必须在 configMutex 锁外调用。
+bool SafeRefreshPvSelPs4(uintptr_t base,uintptr_t selector,int32_t pvId) {
+    if(!base || !selector || pvId<=0 || !originalApplySongOutfit) return false;
+    for(const uintptr_t rvaAddr:{rva::kGetPvDb,rva::kGetPvEntry,rva::kPvSelPs4GetPerformerCount,rva::kPvSelPs4RefreshScopeUi}) {
+        if(!IsExecutable(base+rvaAddr)) return false;
+    }
+    __try {
+        originalApplySongOutfit(base+rva::kOutfitWork,pvId,0);
+        const uintptr_t pvDb=reinterpret_cast<GetPvDbFn>(base+rva::kGetPvDb)();
+        if(!pvDb) return false;
+        const uintptr_t entry=reinterpret_cast<GetPvEntryFn>(base+rva::kGetPvEntry)(pvDb,pvId);
+        if(!entry) return false;
+        const uint64_t count=reinterpret_cast<GetPerformerCountFn>(base+rva::kPvSelPs4GetPerformerCount)(entry);
+        reinterpret_cast<PvSelPs4RefreshScopeUiFn>(base+rva::kPvSelPs4RefreshScopeUi)(
+            selector+pv_sel_ps4::kCommonMenu,count,selector+pv_sel_ps4::kScopeUiData,1);
+        return true;
+    } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 void SafeCallSceneChangeScope(uintptr_t fnAddr,uintptr_t scene) {
     if(!IsExecutable(fnAddr) || !scene) return;
     __try {
@@ -763,7 +855,7 @@ uint8_t __fastcall HookCustomizeCtrl(uintptr_t controller) {
 
     uintptr_t overrideTable=0;
     ReadAt(controller+customize_controller::kOverrideTable,overrideTable);
-    if(overrideTable!=0 || CallIsPlaylistMode()) {
+    if(overrideTable!=0 || CallIsAnyPlaylistMode()) {
         std::lock_guard lock(st.configMutex);
         st.pendingCustomizeJump.reset();
         st.pendingDisableAfterCustomizeJump=false;
@@ -888,12 +980,110 @@ uint8_t __fastcall HookPvSelCtrl(uintptr_t selector) {
     }
     if(doRefresh && selector && base) {
         int32_t state=0,pvId=0;
-        if(ReadAt(selector+pv_selector::kState,state) && state==pv_selector::kStateIdle
+        if(ReadAt(selector+pv_selector::kState,state)
+            && (state==pv_selector::kStateIdle || state==pv_selector::kStateConfirmWindow)
             && ReadAt(selector+pv_selector::kPvId,pvId) && pvId>0) {
             SafeRefreshPvSelector(base,selector,pvId,nativeScope);
         }
     }
     return ret;
+}
+
+uint8_t __fastcall HookPvSelPs4Ctrl(uintptr_t selector) {
+    auto& st=State();
+    if(selector) {
+        st.activePvSelPs4.store(selector,std::memory_order_release);
+        st.activePvSelPs4Tick.store(GetTickCount64(),std::memory_order_release);
+    }
+    const uint8_t ret=originalPvSelPs4Ctrl(selector);
+
+    bool hasPendingJump=false;
+    bool doRefresh=false;
+    uintptr_t base=0;
+    ActiveSlot refreshedSlot{};
+    {
+        std::lock_guard lock(st.configMutex);
+        hasPendingJump=st.pendingJumpSlot.has_value() && st.settings.enabled;
+    }
+    const uintptr_t save=hasPendingJump?CallGetSaveData():0;
+    {
+        std::lock_guard lock(st.configMutex);
+        if(st.pendingJumpSlot && st.settings.enabled) {
+            const ActiveSlot jump=*st.pendingJumpSlot;
+            st.pendingJumpSlot.reset();
+            EnsureLoadedLocked(save);
+            const ActiveSlot clamped=ClampActiveSlot(jump,st.settings.sharedSlots,st.settings.songSlots);
+            SyncSaveScopeAndNotify(save,clamped);
+            base=st.base;
+            refreshedSlot=clamped;
+            doRefresh=true;
+            st.pendingSongSelectRefresh=false;
+        } else if(st.pendingSongSelectRefresh) {
+            uintptr_t controller=0;
+            if(st.base) ReadAt(st.base+rva::kCustomizeTask+customize_task::kController,controller);
+            if(controller==0) {
+                st.pendingSongSelectRefresh=false;
+                base=st.base;
+                refreshedSlot=st.activeSlot;
+                doRefresh=true;
+            }
+        }
+    }
+    if(doRefresh && selector && base && !CallIsPs4PlaylistMode() && !CallIsPs4SurvivalMode()) {
+        int32_t state68=0,state6C=0;
+        const int32_t pvId=ResolvePvSelPs4PvId(selector);
+        const bool stateOk=ReadAt(selector+pv_sel_ps4::kConfirmState,state68)
+            && ReadAt(selector+pv_sel_ps4::kState,state6C)
+            && (state6C==pv_sel_ps4::kStateIdle || state6C==pv_sel_ps4::kConfirmSetup
+                || state6C==pv_sel_ps4::kConfirmWindow || state68==pv_sel_ps4::kConfirmWindow);
+        if(stateOk && pvId>0) {
+            const bool ok=SafeRefreshPvSelPs4(base,selector,pvId);
+            char msg[192]{};
+            std::snprintf(msg,sizeof(msg),
+                "[FT UI] 选曲页已切换槽位并刷新原生预览：ok=%d pv=%d kind=%d idx=%d",
+                ok?1:0,pvId,static_cast<int>(refreshedSlot.kind),refreshedSlot.index);
+            EmitLog(msg);
+        }
+    }
+
+    if(selector && st.base && IsFutureToneMode()) {
+        int32_t state68=0,state6C=0,rawPv=0,altPv=0,mCur=0,sCur=0,sNext=0;
+        ReadAt(selector+pv_sel_ps4::kConfirmState,state68);
+        ReadAt(selector+pv_sel_ps4::kState,state6C);
+        const int32_t pvId=ResolvePvSelPs4PvId(selector,&rawPv,&altPv);
+        ReadAt(st.base+mode_info::kCurrent,mCur);
+        ReadAt(st.base+mode_info::kSubCurrent,sCur);
+        ReadAt(st.base+mode_info::kSubNext,sNext);
+        const bool isPl=CallIsPs4PlaylistMode();
+        const bool isSurv=CallIsPs4SurvivalMode();
+        char buf[256]{};
+        std::snprintf(buf,sizeof(buf),
+            "[FT UI] PVselPS4 状态变更：state68=%d state6C=%d pv=%d rawPv=%d altPv=%d mode=%d sub=%d next=%d playlist=%d survival=%d",
+            state68,state6C,pvId,rawPv,altPv,mCur,sCur,sNext,isPl?1:0,isSurv?1:0);
+        std::string line(buf);
+        bool changed=false;
+        {
+            std::lock_guard lock(st.ftDiagMutex);
+            if(line!=st.lastFtSongDiag) {
+                st.lastFtSongDiag=line;
+                changed=true;
+            }
+        }
+        if(changed) EmitLog(line);
+    }
+    return ret;
+}
+
+uint8_t __fastcall HookPvSelPs4Dest(uintptr_t selector) {
+    auto& st=State();
+    uintptr_t expected=selector;
+    if(selector) {
+        st.activePvSelPs4.compare_exchange_strong(expected,0,std::memory_order_acq_rel);
+    } else {
+        st.activePvSelPs4.store(0,std::memory_order_release);
+    }
+    st.activePvSelPs4Tick.store(0,std::memory_order_release);
+    return originalPvSelPs4Dest(selector);
 }
 
 bool ReadLanguageDirectory(uintptr_t image,char* output) {
@@ -1138,9 +1328,28 @@ void NativeBridge::Initialize() {
         st.saveWorker=std::thread(SaveWorkerProc);
     }
 
+    // 附加可选 PS4 Future Tone UI 选曲实例跟踪 Hook（独立事务，不影响 NSW 原生 11 枚核心 Hook）。
+    if(IsExecutable(st.base+rva::kPvSelPs4Ctrl) && IsExecutable(st.base+rva::kPvSelPs4Dest)) {
+        originalPvSelPs4Ctrl=reinterpret_cast<PvSelPs4CtrlFn>(st.base+rva::kPvSelPs4Ctrl);
+        originalPvSelPs4Dest=reinterpret_cast<PvSelPs4DestFn>(st.base+rva::kPvSelPs4Dest);
+        DetourTransactionBegin();
+        DetourUpdateThread(GetCurrentThread());
+        DetourAttach(reinterpret_cast<PVOID*>(&originalPvSelPs4Ctrl),HookPvSelPs4Ctrl);
+        DetourAttach(reinterpret_cast<PVOID*>(&originalPvSelPs4Dest),HookPvSelPs4Dest);
+        if(DetourTransactionCommit()==NO_ERROR) {
+            st.ps4HooksAttached=true;
+        } else {
+            originalPvSelPs4Ctrl=nullptr;
+            originalPvSelPs4Dest=nullptr;
+            Log("[FT UI] 附加 PVselPS4Ctrl/Dest Hook 事务失败，已保持 NSW 核心 Hook 正常运行。");
+        }
+    }
+
     st.inputReady=true;
     st.supported=true;
-    st.diagnostic="已核对 PC 1.03 构建并挂载全部 11 个链式 Hook（含自定义快速定位、输入隔离与独立存档）。";
+    st.diagnostic=st.ps4HooksAttached
+        ? "已核对 PC 1.03 构建并挂载全部 11 个核心 Hook 及 PS4 FT UI 选曲跟踪 Hook（含自定义快速定位、输入隔离与独立存档）。"
+        : "已核对 PC 1.03 构建并挂载全部 11 个链式 Hook（含自定义快速定位、输入隔离与独立存档）。";
     Log(st.diagnostic);
 }
 
@@ -1280,6 +1489,11 @@ RuntimeSnapshot NativeBridge::ReadSnapshot() const {
             && waitVtbl==st.base+rva::kTaskWaitScreenVtable
             && ReadAt(st.base+rva::kTaskWaitScreen+task_wait_screen::kDispState,waitDispState)
             && waitDispState!=0;
+        uintptr_t helpTaskPtr=0;
+        int32_t helpTaskActive=0;
+        snap.helpScreenActive=
+            (ReadAt(st.base+rva::kHelpTaskPtr,helpTaskPtr) && helpTaskPtr!=0)
+            || (ReadAt(st.base+rva::kHelpTaskActive,helpTaskActive) && helpTaskActive!=0);
 
         int32_t mCur=0,mProc=0,sCur=0,sNext=0,sProc=0;
         uint8_t mShift=0,sShift=0;
@@ -1295,12 +1509,24 @@ RuntimeSnapshot NativeBridge::ReadSnapshot() const {
         uintptr_t controller=0;
         ReadAt(st.base+rva::kCustomizeTask+customize_task::kController,controller);
 
+        snap.futureToneUi=IsFutureToneMode();
+
         uintptr_t pvSel=0;
-        int32_t pvState=0,pvId=0;
-        ReadAt(st.base+rva::kPvSelectorSwitch,pvSel);
-        if(pvSel) {
-            ReadAt(pvSel+pv_selector::kState,pvState);
-            ReadAt(pvSel+pv_selector::kPvId,pvId);
+        int32_t pvState=0,pvConfirmState=0,pvId=0;
+        if(snap.futureToneUi) {
+            // FT UI 下 ps4.dll 向 kPvSelectorSwitch 写入了假缓冲区，严禁读取，改用 PVselPS4Ctrl 捕获的真实实例。
+            pvSel=ActivePvSelPs4();
+            if(pvSel) {
+                ReadAt(pvSel+pv_sel_ps4::kConfirmState,pvConfirmState);
+                ReadAt(pvSel+pv_sel_ps4::kState,pvState);
+                pvId=ResolvePvSelPs4PvId(pvSel);
+            }
+        } else {
+            ReadAt(st.base+rva::kPvSelectorSwitch,pvSel);
+            if(pvSel) {
+                ReadAt(pvSel+pv_selector::kState,pvState);
+                ReadAt(pvSel+pv_selector::kPvId,pvId);
+            }
         }
         snap.currentPvId=pvId;
 
@@ -1313,7 +1539,7 @@ RuntimeSnapshot NativeBridge::ReadSnapshot() const {
             }
             uintptr_t overrideTable=0;
             ReadAt(controller+customize_controller::kOverrideTable,overrideTable);
-            snap.isPlaylist=(overrideTable!=0 || CallIsPlaylistMode());
+            snap.isPlaylist=(overrideTable!=0 || CallIsAnyPlaylistMode());
 
             uintptr_t header=0,manager=0,mgrVtbl=0,head=0,node=0;
             uint8_t headerVisible=0;
@@ -1330,6 +1556,35 @@ RuntimeSnapshot NativeBridge::ReadSnapshot() const {
                     || sceneKey==SceneKey::Sound);
             snap.inCustomization=(!waitScreenActive && outerIdle && !snap.isPlaylist && headerReady && sceneValid);
             snap.inSongSelect=false;
+
+            if(snap.futureToneUi) {
+                char buf[256]{};
+                std::snprintf(buf,sizeof(buf),
+                    "[FT UI] CustomizeSel 状态变更：scene=%d headerVis=%u pv=%d playlist=%d outerIdle=%d inCust=%d mode=%d sub=%d next=%d",
+                    sceneKey,static_cast<unsigned>(headerVisible),snap.currentPvId,snap.isPlaylist?1:0,
+                    outerIdle?1:0,snap.inCustomization?1:0,mCur,sCur,sNext);
+                std::string line(buf);
+                bool changed=false;
+                {
+                    std::lock_guard lock(st.ftDiagMutex);
+                    if(line!=st.lastFtCustDiag) {
+                        st.lastFtCustDiag=line;
+                        changed=true;
+                    }
+                }
+                if(changed) EmitLog(line);
+            }
+        } else if(snap.futureToneUi) {
+            snap.inCustomization=false;
+            const bool ps4Survival=CallIsPs4SurvivalMode();
+            const bool ps4Playlist=CallIsPs4PlaylistMode();
+            snap.isPlaylist=ps4Playlist;
+            const bool pvSelActiveState=(pvState==pv_sel_ps4::kStateIdle
+                || pvState==pv_sel_ps4::kConfirmSetup
+                || pvState==pv_sel_ps4::kConfirmWindow
+                || pvConfirmState==pv_sel_ps4::kConfirmWindow);
+            snap.inSongSelect=(!waitScreenActive && outerIdle && !ps4Survival && !ps4Playlist
+                && pvSel!=0 && pvSelActiveState && pvId>0);
         } else {
             snap.inCustomization=false;
             snap.isPlaylist=false;
@@ -1346,8 +1601,10 @@ RuntimeSnapshot NativeBridge::ReadSnapshot() const {
             }
             const bool normalSongSelect=(sCur==ModeSub::PvSel && sNext==ModeSub::PlaylistSel);
             const bool playlistSongPicker=(sCur==ModeSub::PlaylistSel && sNext==ModeSub::Game && visiblePvid>0 && visiblePvid==pvId);
+            const bool pvSelActiveState=(pvState==pv_selector::kStateIdle
+                || (normalSongSelect && (pvState==pv_selector::kStateConfirmSetup || pvState==pv_selector::kStateConfirmWindow)));
             snap.inSongSelect=(!waitScreenActive && outerIdle && mCur==Mode::Game && pvSel!=0
-                && pvState==pv_selector::kStateIdle && pvId>0 && (normalSongSelect || playlistSongPicker));
+                && pvSelActiveState && pvId>0 && (normalSongSelect || playlistSongPicker));
         }
 
         snap.gameLanguage=CurrentLanguage();
