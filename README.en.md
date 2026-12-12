@@ -17,6 +17,10 @@ An outfit slot expansion mod for *Hatsune Miku: Project DIVA Mega Mix+* (PC Stea
 - **`F4` / `Shift + F4`**: Cycle outfit slots forward / backward in Song Select, PV Playlist Edit, and Customization
 - **`F8`**: Toggle the in-game control panel (adjust slot counts, click to jump directly, toggle expansion live)
 
+## Known Issues
+
+- Incompatible with **Eden Core**.
+
 ## Docs
 
 - [Usage, Configuration & Building from Source](docs/USAGE.en.md)
