@@ -4,6 +4,8 @@
 
 《初音未来 Project DIVA Mega Mix+》（PC Steam 1.03 / DivaModLoader）服装槽位拓展 Mod：将全曲设定扩展至 **A–Z（最多 26 套）**、曲目单独设定扩展至 **1–10（最多 10 套）**，支持原生按键循环切换与游戏内控制面板，原生存档零改动。
 
+[演示视频](https://www.bilibili.com/video/BV1zJyjzzE4f/)
+
 ![DIVA 服装槽位拓展游戏内控制面板实机截图](docs/images/control-panel-preview.jpg)
 
 ## 安装
